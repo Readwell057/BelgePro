@@ -1,0 +1,77 @@
+name: BelgePro APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v5
+
+      # Depoya dosyalar yerine yalnızca ZIP yüklendiyse otomatik açar
+      - name: Proje klasörünü hazırla
+        run: |
+          if [ -f package.json ]; then
+            echo "PROJE=." >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls -t ./*.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP" ]; then
+              echo "::error::package.json veya proje ZIP dosyası bulunamadı"
+              exit 1
+            fi
+            mkdir -p _proje
+            unzip -q -o "$ZIP" -d _proje
+            DIR=$(dirname "$(find _proje -name package.json -not -path '*/node_modules/*' | head -n 1)")
+            echo "PROJE=$DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Node.js kur
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Java 21 kur
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Bağımlılıkları kur
+        working-directory: ${{ env.PROJE }}
+        run: npm install --no-audit --no-fund
+
+      - name: Kütüphaneleri kopyala
+        working-directory: ${{ env.PROJE }}
+        run: npm run libs
+
+      - name: Android projesini oluştur ve senkronize et
+        working-directory: ${{ env.PROJE }}
+        run: |
+          rm -rf android
+          npx cap add android
+          npm run android:setup
+          npx cap sync android
+
+      - name: Debug APK derle
+        working-directory: ${{ env.PROJE }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: APK adını düzenle
+        run: cp "$PROJE/android/app/build/outputs/apk/debug/app-debug.apk" BelgePro-debug.apk
+
+      - name: APK'yı yükle
+        uses: actions/upload-artifact@v6
+        with:
+          name: BelgePro-debug-apk
+          path: BelgePro-debug.apk
+          if-no-files-found: error
